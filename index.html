@@ -1,0 +1,145 @@
+<!doctype html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon-192.png">
+<meta name="theme-color" content="#1d2b4f">
+<title>Japonca yazı defteri</title>
+<meta name="claude:search" content="Japanese kana writing practice in Turkish. Trace hiragana and katakana with a finger on a square practice sheet, then write them from memory and get a shape check. Hiragana and katakana handwriting trainer.">
+<link href="https://fonts.googleapis.com/css2?family=Klee+One:wght@600&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light;--bg:#eef2f4;--paper:#fff;--ink:#1d2b4f;--guide:#c5ced8;--red:#d63a2f;--ok:#177a52;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){color-scheme:dark;--bg:#121826;--paper:#1b2336;--ink:#eef1fa;--guide:#46536e;--red:#ff7a6e;--ok:#5fd3a0}}
+:root[data-theme="dark"]{color-scheme:dark;--bg:#121826;--paper:#1b2336;--ink:#eef1fa;--guide:#46536e;--red:#ff7a6e;--ok:#5fd3a0}
+*{box-sizing:border-box}
+html{scroll-padding-top:env(safe-area-inset-top,0px)}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px system-ui,sans-serif}
+main{max-width:420px;margin:auto;padding:12px}
+.row{display:flex;gap:8px;margin:8px 0}
+button{flex:1;padding:11px 6px;border:1px solid var(--guide);border-radius:8px;background:var(--paper);color:var(--ink);font:inherit}
+button[aria-pressed="true"]{background:var(--ink);color:var(--paper)}
+h1{margin:6px 0;font-size:2rem;text-align:center}
+#pad{display:block;width:100%;max-width:min(100%,55vh);margin:auto;aspect-ratio:1;background:var(--paper);border:2px solid var(--red);touch-action:none}
+#msg{min-height:1.5em;text-align:center;font-weight:600;margin:6px 0}
+select{flex:1;min-width:0;border-radius:8px;border:1px solid var(--guide);background:var(--paper);color:var(--ink);font:inherit}
+#info{text-align:center;margin:4px 0}
+.off{display:none!important}
+</style>
+</head>
+<body>
+<main>
+<div class="row"><button id="hira">Hiragana</button><button id="kata">Katakana</button></div>
+<div class="row"><select id="sel" aria-label="Satır seç"></select><button id="skip">Satırı atla</button></div>
+<div>Satır testi:</div>
+<div id="tests" style="display:grid;grid-template-columns:repeat(4,1fr);gap:6px"></div>
+<p>Kelime çalışması için satır seç:</p>
+<div id="pick" style="display:grid;grid-template-columns:repeat(4,1fr);gap:6px"></div>
+<div class="row"><button id="words">Seçilen satırlardan kelime yazdır</button></div>
+<div id="quiz" style="display:none;position:fixed;inset:0;z-index:5;overflow:auto;background:var(--bg);padding:calc(env(safe-area-inset-top,0px) + 20px) 16px 20px;text-align:center"></div>
+<p id="info"></p>
+<h1 id="name"></h1>
+<canvas id="pad" width="300" height="300" aria-label="Çizim alanı"></canvas>
+<p id="msg" role="status"></p>
+<div class="row"><button id="undo">Geri al</button><button id="clear">Temizle</button><button id="say">Dinle</button></div>
+<div class="row"><button id="check">Kontrol et</button><button id="mine">Bence doğru</button><button id="next">Sonraki</button></div>
+<div id="chart" style="margin-top:14px"></div>
+</main>
+<script>
+const rows=s=>s.split(' ').map(r=>[...r]);
+const H=rows('あいうえお かきくけこ さしすせそ たちつてと なにぬねの はひふへほ まみむめも やゆよ らりるれろ わを ん');
+const K=rows('アイウエオ カキクケコ サシスセソ タチツテト ナニヌネノ ハヒフヘホ マミムメモ ヤユヨ ラリルレロ ワヲ ン');
+const R='a,i,u,e,o|ka,ki,ku,ke,ko|sa,shi,su,se,so|ta,chi,tsu,te,to|na,ni,nu,ne,no|ha,hi,fu,he,ho|ma,mi,mu,me,mo|ya,yu,yo|ra,ri,ru,re,ro|wa,o (wo)|n'.split('|').map(r=>r.split(','));
+const $=id=>document.getElementById(id),pad=$('pad'),g=pad.getContext('2d');
+let set='hira',phase='learn',row=0,q=[],i=0,right=0,tried=false,solved=false,miss=0,show=false,live=false,strokes=[],cache={};
+const tab=()=>set==='hira'?H:K,ch=()=>tab()[q[i][0]][q[i][1]],ro=()=>R[q[i][0]][q[i][1]];
+const css=v=>getComputedStyle(document.documentElement).getPropertyValue(v).trim();
+const AEUIO=[0,3,2,1,4];
+const items=r=>(R[r].length===5?AEUIO:R[r].map((_,c)=>c)).map(c=>[r,c]);
+const shuffle=a=>{for(let n=a.length-1;n>0;n--){const m=Math.random()*(n+1)|0;[a[n],a[m]]=[a[m],a[n]]}return a};
+function canvas(n){const c=document.createElement('canvas');c.width=c.height=n;return[c,c.getContext('2d',{willReadFrequently:true})]}
+function glyph(c,t,color){c.font="600 230px 'Klee One',serif";c.textAlign='center';c.textBaseline='middle';c.fillStyle=color;c.fillText(t,150,158)}
+function lines(c,list,w,color){c.strokeStyle=color;c.lineWidth=w;c.lineCap=c.lineJoin='round';for(const s of list){c.beginPath();c.moveTo(...s[0]);for(const p of s)c.lineTo(p[0]+.1,p[1]);c.stroke()}}
+function draw(){g.clearRect(0,0,300,300);g.strokeStyle='#f28c28';g.lineWidth=.7;for(let n=1;n<10;n++){g.globalAlpha=n===5?.9:.4;g.beginPath();g.moveTo(n*30,0);g.lineTo(n*30,300);g.moveTo(0,n*30);g.lineTo(300,n*30);g.stroke()}g.globalAlpha=1;if(phase==='learn'||(phase==='word'&&!memo)||show)glyph(g,ch(),css('--guide'));lines(g,strokes,9,css('--ink'))}
+// Sizes and positions are normalised, so only the shape is compared
+const data=c=>c.getImageData(0,0,100,100).data;
+function ratio(a,b){let n=0,h=0;for(let p=3;p<a.length;p+=4)if(a[p]>100){n++;if(b[p]>100)h++}return n?h/n:0}
+function model(t){if(cache[t])return cache[t];const[a,x]=canvas(300);glyph(x,t,'#000');const d=x.getImageData(0,0,300,300).data;let l=300,r=0,u=300,b=0;for(let y=0;y<300;y++)for(let z=0;z<300;z++)if(d[(y*300+z)*4+3]>100){l=Math.min(l,z);r=Math.max(r,z);u=Math.min(u,y);b=Math.max(b,y)}
+const w=r-l+1,h=b-u+1,k=80/Math.max(w,h),[n,nx]=canvas(100),[f,fx]=canvas(100);nx.drawImage(a,l,u,w,h,50-w*k/2,50-h*k/2,w*k,h*k);for(let dx=-5;dx<=5;dx+=2.5)for(let dy=-5;dy<=5;dy+=2.5)fx.drawImage(n,dx,dy);return cache[t]={thin:data(nx),fat:data(fx),l,u,w,h}}
+// d: the drawing's own box. Where it was drawn and how big it is are ignored; slightly wide or tall is forgiven
+function fit(t,d){const m=model(t),k=80/Math.max(d.w,d.h),mk=80/Math.max(m.w,m.h),c=v=>Math.min(1.33,Math.max(.75,v));return[k*c(m.w*mk/Math.max(d.w*k,1)),k*c(m.h*mk/Math.max(d.h*k,1))]}
+const move=(x,y,d,a,b)=>strokes.map(s=>s.map(p=>[x+(p[0]-d.x)*a,y+(p[1]-d.y)*b]));
+function score(t,d){const m=model(t),N=move(50,50,d,...fit(t,d)),get=width=>{const[,x]=canvas(100);lines(x,N,width,'#000');return data(x)};return Math.min(ratio(m.thin,get(13)),ratio(get(3),m.fat))}
+function check(){const P=strokes.flat();if(!P.length)return say('Önce harfi çiz.');
+const xs=P.map(p=>p[0]),ys=P.map(p=>p[1]),l=Math.min(...xs),u=Math.min(...ys),w=Math.max(...xs)-l,h=Math.max(...ys)-u;
+if(Math.max(w,h)<20)return say('Bu çok küçük, bir harf çiz.');
+const d={x:l+w/2,y:u+h/2,w,h};
+const mine=score(ch(),d),best=Math.max(...tab().flat().map(t=>score(t,d))),ok=mine>.64&&mine>=best-.09;if(!ok)miss++;
+const m=model(ch()),z=Math.max(m.w,m.h)/80,[a,b]=fit(ch(),d);strokes=move(m.l+m.w/2,m.u+m.h/2,d,a*z,b*z);
+if(!tried&&ok)right++;tried=true;if(ok)solved=true;show=true;draw();
+say(ok?'Doğru ◎':'Olmadı. Soluk şekle bakıp kıvrımları tekrar çiz.',ok?'--ok':'--red')}
+function say(t,c){$('msg').textContent=t;$('msg').style.color=c?css(c):''}
+function reset(){if(phase==='learn')try{localStorage.setItem('yer',JSON.stringify([set,row,i]))}catch(e){}strokes=[];show=false;solved=false;miss=0;say('');$('info').textContent='Satır '+(row+1)+(phase==='learn'?' öğrenme':' testi')+' · '+(i+1)+'/'+q.length+(phase==='learn'?'':' · doğru: '+right);$('name').textContent=phase==='learn'?ch()+'  '+ro():'“'+ro()+'” yaz';if(phase==='word')label();draw()}
+function start(p){phase=p;i=right=0;tried=false;
+q=p==='test'?shuffle(items(row)):items(row);
+$('sel').value=row;for(const id of['hira','kata'])$(id).setAttribute('aria-pressed',id===set);[...$('tests').children].forEach((b,n)=>b.setAttribute('aria-pressed',p==='test'&&n===row*2));reset()}
+function next(){if(phase==='word')return wordNext();if(phase!=='learn'&&!solved)return say('Önce bu harfi doğru çiz, sonra Kontrol et.','--red');
+if(i===q.length-1&&phase!=='learn'&&right<q.length){const m=q.length-right;shuffle(q);i=right=0;tried=false;reset();return say(m+' hata vardı. Test baştan!','--red')}
+if(i<q.length-1){i++;tried=false;return reset()}
+if(phase==='learn')return start('test');
+const end='Test bitti: '+right+'/'+q.length;
+row=(row+1)%R.length;start('learn');say(end,'--ok')}
+function chart(){const box=$('chart');box.textContent='';tab().forEach((r,n)=>{const line=document.createElement('div');line.style.cssText='display:grid;grid-template-columns:repeat(5,1fr);gap:6px;margin-top:6px';r.forEach((t,c)=>{const b=document.createElement('button');b.textContent=t+' '+R[n][c];b.style.padding='10px 2px';if(r.length===5)b.style.order=AEUIO.indexOf(c);b.onclick=()=>{row=n;start('learn');i=q.findIndex(x=>x[1]===c);reset();scrollTo(0,0)};line.append(b)});box.append(line)})}
+function fill(){chart();$('sel').innerHTML=tab().map((r,n)=>'<option value="'+n+'">'+r.join(' ')+'</option>').join('')}
+const pos=e=>{const r=pad.getBoundingClientRect();return[(e.clientX-r.left-2)*300/pad.clientWidth,(e.clientY-r.top-2)*300/pad.clientHeight]};
+pad.onpointerdown=e=>{pad.setPointerCapture(e.pointerId);live=true;if(show&&!solved){strokes=[];say('')}strokes.push([pos(e)]);draw()};
+pad.onpointermove=e=>{if(live){strokes[strokes.length-1].push(pos(e));draw()}};
+pad.onpointerup=pad.onpointercancel=()=>live=false;
+for(const id of['hira','kata'])$(id).onclick=()=>{set=id;row=0;fill();start('learn')};
+$('sel').onchange=e=>{row=+e.target.value;start('learn')};
+$('skip').onclick=()=>{row=(row+1)%R.length;start('learn')};
+R.forEach((_,n)=>{const b=document.createElement('button');b.textContent='Satır '+(n+1);b.onclick=()=>{row=n;start('test')};const s=document.createElement('button');s.textContent=(n+1)+' şıklı';s.onclick=()=>quiz(n);$('tests').append(b,s)});
+function quiz(r){const box=$('quiz'),list=shuffle([...items(r)]);let n=0,bad=0,note='';box.style.display='block';
+const add=(tag,text,parent=box)=>{const e=document.createElement(tag);e.textContent=text;parent.append(e);return e};
+const close=()=>add('button','Kapat').onclick=()=>box.style.display='none';
+function ask(){box.textContent='';const[a,c]=list[n],ans=R[a][c];add('p','Satır '+(r+1)+' şıklı test · '+(n+1)+'/'+list.length);add('p',note);add('div',tab()[a][c]).style.cssText="font:600 7rem 'Klee One',serif";
+const grid=add('div','');grid.style.cssText='display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:16px 0';let wrong=false;
+shuffle([ans,...shuffle(R.flat().filter(x=>x!==ans)).slice(0,3)]).forEach(o=>{const b=add('button',o,grid);b.onclick=()=>{if(o!==ans){if(!wrong)bad++;wrong=true;b.style.borderColor=css('--red');b.style.color=css('--red');b.disabled=true;return}
+note='';if(++n<list.length)return ask();if(bad){note=bad+' hata vardı. Baştan!';n=bad=0;shuffle(list);return ask()}box.textContent='';add('h1','Hepsi doğru ◎');close()}});close()}
+ask()}
+$('undo').onclick=()=>{strokes.pop();show=false;say('');draw()};
+$('clear').onclick=()=>{strokes=[];show=tried&&!solved;say('');draw()};
+$('check').onclick=check;
+$('mine').onclick=()=>{if(!miss)return say('Önce Kontrol et\'e bas.');if(!solved&&miss===1)right++;solved=true;say('Doğru sayıldı ◎','--ok')};$('next').onclick=next;
+$('say').onclick=()=>{if(!window.speechSynthesis)return say('Bu cihazda ses desteklenmiyor.');const u=new SpeechSynthesisUtterance(ch());u.lang='ja-JP';u.rate=.8;speechSynthesis.cancel();speechSynthesis.speak(u)};
+const WORDS='あい:aşk,いえ:ev,うえ:üst,あお:mavi,あか:kırmızı,かお:yüz,こえ:ses,いけ:gölet,あき:sonbahar,えき:istasyon,すし:suşi,あさ:sabah,かさ:şemsiye,あし:ayak,いす:sandalye,せかい:dünya,くつ:ayakkabı,うた:şarkı,ちかてつ:metro,とけい:saat,いぬ:köpek,ねこ:kedi,にく:et,なつ:yaz mevsimi,ふね:gemi,はな:çiçek,ひと:insan,ほし:yıldız,うみ:deniz,あめ:yağmur,くも:bulut,もも:şeftali,まち:şehir,やま:dağ,ゆき:kar,よる:gece,そら:gökyüzü,はる:ilkbahar,さくら:kiraz çiçeği,これ:bu,わたし:ben,かわ:nehir,ほん:kitap,にほん:Japonya,みかん:mandalina,ふゆ:kış,くるま:araba,とり:kuş'.split(',').map(x=>x.split(':'));
+let list=[],w=0,memo=false;const chosen=new Set();
+const where=t=>{for(let r=0;r<H.length;r++){const c=H[r].indexOf(t);if(c>=0)return[r,c]}};
+function label(){const[t,tr]=list[w],rom=[...t].map(x=>{const[r,c]=where(x);return R[r][c]}).join('');$('info').textContent='Kelime '+(w+1)+'/'+list.length+' · harf '+(i+1)+'/'+q.length+(memo?' · ezberden':' · üstünden');$('name').textContent=(memo?'':t+' ')+rom+' = '+tr}
+function word(){set='hira';phase='word';q=[...list[w][0]].map(where);i=0;tried=false;reset()}
+function wordNext(){if(memo&&!solved)return say('Önce doğru çiz, sonra Kontrol et.','--red');tried=false;if(i<q.length-1){i++;return reset()}
+if(!memo){memo=true;return word()}memo=false;if(w<list.length-1){w++;return word()}w=0;shuffle(list);word();say('Hepsini bitirdin ◎','--ok')}
+H.forEach((r,n)=>{const b=document.createElement('button');b.textContent='Satır '+(n+1);b.setAttribute('aria-pressed',false);b.onclick=()=>{chosen.has(n)?chosen.delete(n):chosen.add(n);b.setAttribute('aria-pressed',chosen.has(n))};$('pick').append(b)});
+$('words').onclick=()=>{list=shuffle(WORDS.filter(x=>[...x[0]].every(t=>chosen.has(where(t)[0]))));if(!list.length)return alertRows();w=0;memo=false;fill();word();scrollTo(0,0)};
+function alertRows(){$('words').textContent='Kelime yok, bir satır daha seç';setTimeout(()=>$('words').textContent='Seçilen satırlardan kelime yazdır',2000)}
+let at=['hira',0,0];try{at=JSON.parse(localStorage.getItem('yer'))||at}catch(e){}
+function resume(){try{at=JSON.parse(localStorage.getItem('yer'))||at}catch(e){}set=at[0];row=at[1];const k=at[2];fill();start('learn');i=k;reset()}
+resume();
+const up=id=>$(id).parentElement;
+const practice=[$('info'),$('name'),pad,$('msg'),up('undo'),up('check')];
+const views={menu:[],harf:[up('hira'),up('sel'),...practice,$('chart')],test:[up('hira'),$('tests').previousElementSibling,$('tests')],kelime:[$('pick').previousElementSibling,$('pick'),up('words')]};
+const main=document.querySelector('main'),everything=[...new Set([...Object.values(views).flat()])];
+const menu=document.createElement('div'),back=document.createElement('button');back.textContent='← Ana menü';back.style.width='100%';
+for(const[v,t]of[['harf','Harf öğren ve yaz'],['test','Testler (yazma ve şıklı)'],['kelime','Kelime çalış']]){const b=document.createElement('button');b.textContent=t;b.style.cssText='display:block;width:100%;margin:14px 0;padding:22px;font-size:1.2rem';b.onclick=()=>{if(v==='harf')resume();go(v)};menu.append(b)}
+function show_(list){for(const e of everything)e.style.visibility='',e.hidden=!list.includes(e),e.classList.toggle('off',!list.includes(e))}
+function go(v){show_(views[v]);menu.style.display=v==='menu'?'block':'none';back.style.display=v==='menu'?'none':'block';scrollTo(0,0)}
+back.onclick=()=>go('menu');main.prepend(back,menu);
+$('tests').addEventListener('click',e=>{if([...$('tests').children].indexOf(e.target)%2===0){show_(practice);scrollTo(0,0)}});
+$('words').addEventListener('click',()=>{if(phase==='word'&&list.length){show_(practice);scrollTo(0,0)}});
+go('menu');
+document.fonts.load("600 230px 'Klee One'",H.flat().join('')+K.flat().join('')).then(()=>{cache={};draw()},()=>{});
+</script>
+<script>if('serviceWorker'in navigator)navigator.serviceWorker.register('sw.js')</script>
+</body>
+</html>
